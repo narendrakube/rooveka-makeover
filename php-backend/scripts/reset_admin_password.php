@@ -3,8 +3,8 @@
  * One-time CLI tool: reset a user's password (e.g. a forgotten admin password).
  *
  * Usage:
- *   php php-backend/reset_admin_password.php <email> <new_password>
- *   php php-backend/reset_admin_password.php admin@rooveka.com 'NewStrongPass123'
+ *   php php-backend/scripts/reset_admin_password.php <email> <new_password>
+ *   php php-backend/scripts/reset_admin_password.php admin@rooveka.com 'NewStrongPass123'
  *
  * Notes:
  * - Passwords are stored as bcrypt hashes and cannot be recovered, only reset.
@@ -18,7 +18,7 @@ if (PHP_SAPI !== 'cli') {
     exit("This script can only be run from the command line.\n");
 }
 
-require_once __DIR__ . '/config/db.php'; // provides $pdo
+require_once __DIR__ . '/../config/db.php'; // provides $pdo
 
 $email = $argv[1] ?? '';
 $newPassword = $argv[2] ?? '';

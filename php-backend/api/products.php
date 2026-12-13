@@ -46,12 +46,12 @@ if ($method === 'GET') {
 
             // Uploaded images for this product
             $prodImages = array_values(array_filter($allImages, fn($img) => $img['product_id'] === $id));
-            $imageUrls  = array_map(fn($img) => 'http://localhost:8000/' . $img['image_path'], $prodImages);
+            $imageUrls  = array_map(fn($img) => resolveImageUrl($img['image_path']), $prodImages);
             // Admin image manager needs ids + primary flag (storefront keeps URL strings)
             $imageList  = $adminMode
                 ? array_map(fn($img) => [
                     'id'        => (int)$img['id'],
-                    'url'       => 'http://localhost:8000/' . $img['image_path'],
+                    'url'       => resolveImageUrl($img['image_path']),
                     'isPrimary' => (bool)$img['is_primary'],
                 ], $prodImages)
                 : null;

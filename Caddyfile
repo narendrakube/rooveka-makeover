@@ -1,0 +1,41 @@
+# Rooveka — single container serving both the React SPA and the PHP API.
+# Vercel routes all traffic here and sets $PORT (default 80).
+#
+# NOTE: only /api/* reaches PHP. config/, helpers/ and scripts/ live outside
+# the docroot, so they can never be fetched over HTTP.
+#
+# `handle` blocks are evaluated top-down and the first match wins, so the
+# deny rules MUST come before the SPA catch-all.
+:{$PORT:80} {
+    encode zstd gzip
+
+    # ── API endpoints (paths unchanged: /api/products.php, /api/auth/login.php, …)
+    handle /api/* {
+        root * /app/backend
+        php_server
+    }
+
+    # ── Legacy product images (removed once every row points at Vercel Blob)
+    handle /uploads/* {
+        root * /app/backend
+        file_server
+    }
+
+    # ── Never expose PHP sources outside /api
+    handle /config/* {
+        respond 404
+    }
+    handle /helpers/* {
+        respond 404
+    }
+    handle /scripts/* {
+        respond 404
+    }
+
+    # ── React SPA (client-side routing → index.html fallback)
+    handle {
+        root * /app/public
+        try_files {path} /index.html
+        file_server
+    }
+}

@@ -1,5 +1,9 @@
 <?php
-require_once __DIR__ . '/config/db.php';
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit("This script can only be run from the command line.\n");
+}
+require_once __DIR__ . '/../config/db.php';
 
 $hasColumn = function (string $table, string $col) use ($pdo) {
     $stmt = $pdo->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?");
