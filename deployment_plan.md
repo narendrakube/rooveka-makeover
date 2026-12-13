@@ -1,6 +1,6 @@
 # Deployment Plan — Vercel
 
-> Status: **Phases 0–6 implemented locally** (see §15 for what remains).
+> Status: **Phases 0–4, 6, 7 implemented and verified**; Phases 3 & 5 need a Vercel account (see §15).
 > Created: 2026-12-13 · Last updated: 2026-12-13
 
 ## Decisions locked in
@@ -68,9 +68,9 @@ Multi-stage build: Node builds `frontend/` → FrankenPHP image serves both the 
 
 ## 4. Phase 0 — Repo hygiene (prerequisite)
 
-- [ ] **Add `.gitignore`** — the repo currently has **none**. Cover: `.env`, `.vercel/`, `node_modules/`, `dist/`.
-- [ ] **Add `.env.example`** documenting every variable (see §5).
-- [ ] **Add `.dockerignore`** — critical: `frontend/` is **161 MB**, almost entirely `node_modules`. Also exclude `.git`, `samples-pics/` (2.5 MB), `design-system/`, `tests/`.
+- [x] **Add `.gitignore`** — the repo currently has **none**. Cover: `.env`, `.vercel/`, `node_modules/`, `dist/`.
+- [x] **Add `.env.example`** documenting every variable (see §5).
+- [x] **Add `.dockerignore`** — critical: `frontend/` is **161 MB**, almost entirely `node_modules`. Also exclude `.git`, `samples-pics/` (2.5 MB), `design-system/`, `tests/`.
 
 ## 5. Phase 1 — Configuration & secrets out of source
 
@@ -97,9 +97,9 @@ Ten scripts have **no CLI guard**, look exactly like API endpoints, and would be
 | `migrate.php`, `migrate_rewards.php`, `migrate_coupons.php`, `migrate_coupons_pool.php`, `migrate_inventory.php`, `migrate_orders.php`, `migrate_price_history.php` | Schema mutation / credential seeding (`migrate_rewards.php` seeds `admin123`) |
 | `seed_gift_rewards.php` | Data seeding |
 
-- [ ] Move all of them to `php-backend/scripts/` (CLI-only) and update doc references (`API_INTEGRATION_MAP.md`, `tests/*.ps1`).
-- [ ] Add a `if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }` guard to each as defense in depth.
-- [ ] Keep `reset_admin_password.php` (already guarded) alongside them.
+- [x] Move all of them to `php-backend/scripts/` (CLI-only) and update doc references (`API_INTEGRATION_MAP.md`, `tests/*.ps1`).
+- [x] Add a `if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }` guard to each as defense in depth.
+- [x] Keep `reset_admin_password.php` (already guarded) alongside them.
 
 ## 7. Phase 3 — Uploads → Vercel Blob
 
@@ -136,9 +136,9 @@ function blobPut(string $pathname, string $bytes, string $contentType): string {
 }
 ```
 
-- [ ] New `php-backend/helpers/blob.php`: `blobPut()`, `blobDelete()`, `blobUrl()` with the env switch above (option A — see §12.3).
-- [ ] `php-backend/api/admin/products/create.php` (~lines 95–101, 190–193): replace `move_uploaded_file()` + compensating `unlink()` with `blobPut()`; store the **absolute Blob URL** in `product_images.image_path` (local fallback keeps storing a relative path, resolved by `resolveImageUrl()` from §5).
-- [ ] `php-backend/api/admin/products/update.php` (~lines 65, 87–94, 124–128, 157–160): same, plus `blobDelete()` when an image is removed.
+- [x] New `php-backend/helpers/blob.php`: `imageStorePut()`, `imageStoreDelete()`, plus `blobEnabled()`/`blobApi()` (the env switch above — option A, see §12.3). *Implemented with these names instead of the sketched `blobPut()`/`blobDelete()`/`blobUrl()`, because the same two functions serve both Blob and local-disk storage.*
+- [x] `php-backend/api/admin/products/create.php` (~lines 95–101, 190–193): replaced `move_uploaded_file()` + compensating `unlink()` with `imageStorePut()`/`imageStoreDelete()`; stores the **absolute Blob URL** in `product_images.image_path` when Blob is enabled (local fallback keeps storing a relative path, resolved by `resolveImageUrl()` from §5).
+- [x] `php-backend/api/admin/products/update.php` (~lines 65, 87–94, 124–128, 157–160): same, plus `imageStoreDelete()` when an image is removed.
 - [ ] One-off migration script: upload the 3 committed files in `php-backend/uploads/products/` and rewrite their `product_images.image_path` rows to the Blob URLs.
 - [ ] After cutover, drop `uploads/` from the Docker image (`.dockerignore`).
 
@@ -317,15 +317,19 @@ Phase 4 → 5 → 6 → 7
 | 1 — Config & secrets | ✅ done | `config/db.php` reads `.env` via `env()`; hardcoded TiDB creds removed from source; `resolveImageUrl()`, `clientIp()`, `getallheaders()` polyfill added to `helpers/auth.php`; `localhost:8000` hardcodes replaced in `products.php`, `admin/products/update.php`, `customer/redeem.php`. Local `.env` created (gitignored) — **local dev verified working**. |
 | 2 — CLI scripts | ✅ done | 11 scripts moved to `php-backend/scripts/`, require paths fixed, `PHP_SAPI !== 'cli'` guards added, `migrate.php` now uses shared config instead of its own hardcoded DSN. |
 | 3 — Blob storage | 🟡 code done, spike pending | `helpers/blob.php` written and wired into `products/create.php` + `products/update.php` (dual-mode). **Needs a real `BLOB_READ_WRITE_TOKEN`** to run the spike and migrate the 3 existing `uploads/products/*` files + DB rows. |
-| 4 — Container | 🟡 files done, build unverified | `Dockerfile`, `Caddyfile`, `docker/php.ini` created. **`docker build` not yet run** — Docker daemon timed out during verification. |
+| 4 — Container | ✅ done | `Dockerfile`, `Caddyfile`, `docker/php.ini`. **Verified:** `docker build -t rooveka:local .` succeeds (208 MB); container smoke test — `/api/health.php`, `/api/products.php`, `/api/settings.php` → 200 (PHP + TiDB TLS works from inside the container), SPA + client-side route fallback → index.html, `/config/db.php`, `/helpers/auth.php`, `/scripts/*.php` → **404** (no source leak), product image → 200. Full suite against the container: **44/44 passing**. |
 | 5 — Vercel project | ⬜ not started | Needs `vercel login`, `--framework container`, env vars (`DB_*`, `IMAGE_BASE_URL`, `BLOB_READ_WRITE_TOKEN`, `APP_ENV`), first preview deploy + security sweep. `vercel.json` created (region `sin1`). |
 | 6 — Hobby limits | ✅ done | `MAX_CODES_PER_BATCH` (1000), `MAX_IMAGES_PER_REQUEST` (5), `MAX_IMAGE_BYTES` (2 MB) env-tunable; documented in `.env.example`. |
 | 7 — Local test matrix | ✅ done | `tests/integration-api.ps1` + `admin-api-tests.ps1` accept `-Base` / `ROOVEKA_API_BASE`. **44/44 assertions pass** against the local server. |
 | Docs | ✅ done | `API_INTEGRATION_MAP.md` updated (base URL wording, F3 row, test-suite section). |
 
-**Verification so far:** all 36 PHP files lint clean; local API (`/api/health.php`, `/api/products.php`, `/api/settings.php`) returns 200; image URLs resolve correctly; full integration suite **44/44 passing**.
+**Verification so far:** all 36 PHP files lint clean; local API (`/api/health.php`, `/api/products.php`, `/api/settings.php`) returns 200; image URLs resolve correctly; integration suite **44/44 passing locally and against the Docker container**; `docker build` verified; container security sweep clean (config/helpers/scripts → 404); frontend production build (`tsc -b && vite build`) verified.
 
-**Remaining blockers (in order):**
-1. Docker daemon → verify `docker build` (Phase 4).
-2. Vercel account + Blob store token → Phase 3 spike + Phase 5 deploy.
-3. `php-backend/config/ca-bundle.pem` is referenced by `db.php` but **untracked in git** — must be committed, or DB TLS verification silently degrades in every environment.
+**Also done:**
+- `php-backend/config/ca-bundle.pem` committed (it is a public CA bundle, not a secret) — DB TLS verification no longer silently degrades.
+- Admin password reset via `scripts/reset_admin_password.php` and verified with a real `/api/auth/login.php` → 200.
+- Everything committed on branch `vercel-changes` (`757ff43`), working tree clean.
+
+**Remaining (needs a Vercel account):**
+1. Phase 3 spike → get a `BLOB_READ_WRITE_TOKEN`, run one upload/delete round-trip, then migrate the 3 existing `uploads/products/*` files + DB rows to Blob.
+2. Phase 5 → `vercel login`, `vercel project update --framework container --yes`, set env vars (`DB_*`, `IMAGE_BASE_URL`, `BLOB_READ_WRITE_TOKEN`, `APP_ENV`, `MAX_*`), first preview deploy, then re-run `tests/integration-api.ps1 -Base https://<deployment>.vercel.app` and repeat the security sweep on the public URL.
