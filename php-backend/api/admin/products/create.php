@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../../config/db.php';
 require_once __DIR__ . '/../../../helpers/auth.php';
+require_once __DIR__ . '/../../../helpers/blob.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -57,7 +58,9 @@ if (!empty($errors)) fail(422, 'Validation failed.', ['fields' => $errors]);
 
 // ── 3. File upload validation ─────────────────────────────────────────────────
 $allowedMime  = ['image/jpeg', 'image/png', 'image/webp'];
-$maxBytes     = 2 * 1024 * 1024; // 2 MB
+// Vercel caps request bodies at 4.5 MB — keep (count × size) comfortably under it.
+$maxBytes     = (int) env('MAX_IMAGE_BYTES', (string)(2 * 1024 * 1024)); // default 2 MB
+$maxImages    = max(1, (int) env('MAX_IMAGES_PER_REQUEST', '5'));
 $uploadedFiles = $_FILES['images'] ?? null;
 
 $imageFiles = [];
@@ -73,13 +76,13 @@ if ($uploadedFiles && isset($uploadedFiles['tmp_name'])) {
     foreach ($tmpNames as $i => $tmp) {
         if ($errors_f[$i] === UPLOAD_ERR_NO_FILE) continue;
         if ($errors_f[$i] !== UPLOAD_ERR_OK)      fail(400, "Upload error on file: {$names[$i]}");
-        if ($sizes[$i] > $maxBytes)                fail(400, "File {$names[$i]} exceeds 2 MB limit.");
+        if ($sizes[$i] > $maxBytes)                fail(400, sprintf("File %s exceeds the %d KB limit.", $names[$i], (int)($maxBytes / 1024)));
         $detectedMime = mime_content_type($tmp);
         if (!in_array($detectedMime, $allowedMime)) fail(400, "File {$names[$i]} must be JPG, PNG, or WebP.");
         $imageFiles[] = ['tmp' => $tmp, 'ext' => pathinfo($names[$i], PATHINFO_EXTENSION)];
     }
 
-    if (count($imageFiles) > 5) fail(400, 'Maximum 5 images allowed.');
+    if (count($imageFiles) > $maxImages) fail(400, "Maximum {$maxImages} images allowed.");
 }
 
 // ── 4. Parse sizes JSON ───────────────────────────────────────────────────────
@@ -91,16 +94,18 @@ if (!is_array($sizes) || empty($sizes)) {
 // ── 5. Generate a unique product ID from slug ─────────────────────────────────
 $productId = $slug . '-' . substr(uniqid(), -6);
 
-// ── 6. Move uploaded images to uploads directory ──────────────────────────────
-$uploadDir  = __DIR__ . '/../../../uploads/products/';
+// ── 6. Store uploaded images (Vercel Blob or local disk) ──────────────────────
 $savedPaths = [];
-foreach ($imageFiles as $idx => $file) {
-    $filename     = uniqid('prod_', true) . '.' . strtolower($file['ext']);
-    $destination  = $uploadDir . $filename;
-    if (!move_uploaded_file($file['tmp'], $destination)) {
-        fail(500, "Failed to save uploaded image. Check server write permissions.");
+try {
+    foreach ($imageFiles as $file) {
+        $savedPaths[] = imageStorePut($file['tmp'], $file['ext']);
     }
-    $savedPaths[] = 'uploads/products/' . $filename;
+} catch (RuntimeException $e) {
+    // Nothing committed yet — clean up whatever was already stored.
+    foreach ($savedPaths as $path) {
+        imageStoreDelete($path);
+    }
+    fail(500, $e->getMessage());
 }
 
 // ── 7. Insert into DB (transaction) ───────────────────────────────────────────
@@ -188,8 +193,7 @@ try {
     $pdo->rollBack();
     // Clean up saved images on DB error
     foreach ($savedPaths as $path) {
-        $fullPath = __DIR__ . '/../../../' . $path;
-        if (file_exists($fullPath)) unlink($fullPath);
+        imageStoreDelete($path);
     }
     fail(500, 'Database error while saving product.', ['details' => $e->getMessage()]);
 }

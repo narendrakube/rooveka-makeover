@@ -5,7 +5,7 @@ Every entry below was read from the actual PHP source in `php-backend/` — no e
 names or payloads were assumed.
 
 - **Backend root:** `php-backend/`
-- **Base URL (dev):** `http://localhost:8000` (image URLs returned by the API are absolute and point here — see §7)
+- **Base URL (dev):** `http://localhost:8000` (image URLs are resolved by `resolveImageUrl()` — absolute Blob URLs pass through, relative paths are prefixed with `IMAGE_BASE_URL`, see §7)
 - **DB:** MySQL `rooveka_db` via `config/db.php`
 - **Content type:** `application/json; charset=UTF-8` (except product create/update: `multipart/form-data`)
 - **CORS:** `Access-Control-Allow-Origin: *`, methods `GET, POST, PUT, PATCH, DELETE, OPTIONS`; preflight returns 200 (`config/db.php`)
@@ -64,7 +64,7 @@ Some older files use `http_response_code()` + `{"error": ...}` directly — same
   "bgTheme": "…", "imageTag": "…",
   "sizes": [{ "label": "100g", "price": 299.0, "isPopular": false }],
   "ingredients": ["…"], "tastingNotes": ["…"],
-  "images": ["http://localhost:8000/uploads/products/….jpg"],
+  "images": ["http://localhost:8000/uploads/products/….jpg"],   // dev: IMAGE_BASE_URL prefix; Vercel: absolute Blob URL
   "discountPrice": null,
   "stockQuantity": 100, "sku": "…",
   "status": "Active", "tags": ["gift"]
@@ -298,7 +298,7 @@ Some older files use `http_response_code()` + `{"error": ...}` directly — same
 |---|---|---|
 | F1 | Auth token is the raw user id (`"token":"1"`). Weak, but it is the existing contract used by the server dashboard → **preserved**. | Frontend stores/passes it verbatim; never log it. |
 | F2 | No payment gateway and no `payment_status` column — orders store `payment_method` (`upi/card/cod`) + `status`. **Decision: keep as-is.** Integration test #10 (gateway match) = N/A. | Checkout shows payment *method* choice; confirmation copy must not claim "paid". |
-| F3 | Image URLs are absolute: `'http://localhost:8000/' . image_path`. | Frontend resolves `images[]` through an `imageUrl()` helper that swaps the origin for `VITE_API_BASE_URL` (no backend change, works off-localhost). |
+| F3 | Image URLs came from `'http://localhost:8000/' . image_path` (hardcoded). | ✅ **fixed** — `resolveImageUrl()` in `helpers/auth.php`: absolute URLs (Vercel Blob) pass through, relative `uploads/…` paths are prefixed with `IMAGE_BASE_URL` (same-origin `/…` when unset). Frontend still resolves `images[]` through its `imageUrl()` helper. |
 | F4 | Original 3 products likely have **no** `product_images` rows (`images: []`); they carry `imageTag` + `bgTheme` instead. | Product cards/detail render a themed fallback visual when `images` is empty. |
 | F5 | `POST /api/orders.php` trusted client `price`/totals (only arithmetic was checked, not recomputed from `product_sizes`). | ✅ **fixed** — server now recomputes every item price from `product_sizes`, shipping from `settings` (rule: free at ₹0 subtotal or ≥ threshold), and rejects any client/server mismatch > ₹0.01 with **409** `Prices or shipping have changed…`. Size-less products (reward gifts) are only accepted at price 0; unknown size labels → 400. Storefront submits live catalog prices via `useLiveCart()` so honest clients never hit the 409. |
 | F6 | `settings` table is not created by any migration in this repo. | Frontend tolerates GET failure → default free-shipping threshold. |
@@ -341,8 +341,10 @@ the change is one line and trivially revertible.
 
 ## 10. Integration test suite
 
-`tests/integration-api.ps1` — 12 tests / 44 assertions against `http://localhost:8000`
-(backend must be running: `C:\xampp\php\php.exe -S localhost:8000 -t php-backend`).
+`tests/integration-api.ps1` — 12 tests / 44 assertions. Targets `http://localhost:8000` by
+default; pass `-Base https://<deployment>.vercel.app` (or set `ROOVEKA_API_BASE`) to run it
+against a deployed environment. Backend must be running locally:
+`C:\xampp\php\php.exe -S localhost:8000 -t php-backend`.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\integration-api.ps1

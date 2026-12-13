@@ -1,6 +1,15 @@
-# Rooveka API integration tests (10) — run against http://localhost:8000
+# Rooveka API integration tests (10)
+# Usage:
+#   .\tests\integration-api.ps1                                  # local (default)
+#   .\tests\integration-api.ps1 -Base https://<deployment>.vercel.app
+param([string]$Base = '')
+
 $ErrorActionPreference = 'Continue'
-$Base = 'http://localhost:8000'
+if (-not $Base) {
+  $Base = if ($env:ROOVEKA_API_BASE) { $env:ROOVEKA_API_BASE } else { 'http://localhost:8000' }
+}
+$Base = $Base.TrimEnd('/')
+Write-Host "Target: $Base" -ForegroundColor Cyan
 $Tmp = Join-Path $env:TEMP 'rooveka-tests'
 New-Item -ItemType Directory -Path $Tmp -Force | Out-Null
 $script:Pass = 0; $script:Fail = 0

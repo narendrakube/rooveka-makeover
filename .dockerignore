@@ -1,0 +1,27 @@
+# Build context hygiene — frontend/ is ~161 MB, almost all node_modules.
+
+.git
+.gitignore
+.vercel
+.env
+.env.*
+!.env.example
+
+**/node_modules
+frontend/dist
+*.tsbuildinfo
+
+# Not part of the runtime image
+samples-pics
+design-system
+tests
+*.md
+deployment_plan.md
+
+# CLI-only scripts (Phase 2) — never ship these in the web image
+php-backend/scripts
+
+# NOTE: php-backend/uploads is deliberately NOT excluded yet —
+# existing DB rows still reference uploads/products/*.jpg until the
+# Vercel Blob cutover (Phase 3) is verified. Remove this comment and
+# add `php-backend/uploads` here afterwards.

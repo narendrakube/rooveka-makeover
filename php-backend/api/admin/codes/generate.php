@@ -13,7 +13,10 @@ if ($method === 'POST') {
     $expiresAt = $input['expiresAt'] ?? null;
 
     if (!$productId) fail(400, 'Product is required');
-    if ($quantity < 1 || $quantity > 10000) fail(400, 'Quantity must be between 1 and 10000');
+    // Serverless functions are capped (300s on Hobby), so keep one batch small
+    // enough to finish against a remote DB over TLS. Tunable via env.
+    $maxBatch = max(1, (int) env('MAX_CODES_PER_BATCH', '1000'));
+    if ($quantity < 1 || $quantity > $maxBatch) fail(400, "Quantity must be between 1 and {$maxBatch}");
     if (!in_array($status, ['generated', 'active'])) fail(400, 'Invalid status');
 
     $stmt = $pdo->prepare("SELECT id FROM products WHERE id = ?");

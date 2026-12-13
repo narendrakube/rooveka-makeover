@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../../config/db.php';
 require_once __DIR__ . '/../../../helpers/auth.php';
+require_once __DIR__ . '/../../../helpers/blob.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -36,7 +37,9 @@ if ($removeImageIds !== '' && $removeImageIds !== null) {
 
 // ── Upload validation (same rules as create.php) ──────────────────────────────
 $allowedMime   = ['image/jpeg', 'image/png', 'image/webp'];
-$maxBytes      = 2 * 1024 * 1024; // 2 MB
+// Vercel caps request bodies at 4.5 MB — keep (count × size) comfortably under it.
+$maxBytes      = (int) env('MAX_IMAGE_BYTES', (string)(2 * 1024 * 1024)); // default 2 MB
+$maxImages     = max(1, (int) env('MAX_IMAGES_PER_REQUEST', '5'));
 $uploadedFiles = $_FILES['images'] ?? null;
 
 $imageFiles = [];
@@ -49,20 +52,19 @@ if ($uploadedFiles && isset($uploadedFiles['tmp_name'])) {
     foreach ($tmpNames as $i => $tmp) {
         if ($errors_f[$i] === UPLOAD_ERR_NO_FILE) continue;
         if ($errors_f[$i] !== UPLOAD_ERR_OK)      fail(400, "Upload error on file: {$names[$i]}");
-        if ($sizes[$i] > $maxBytes)                fail(400, "File {$names[$i]} exceeds 2 MB limit.");
+        if ($sizes[$i] > $maxBytes)                fail(400, sprintf("File %s exceeds the %d KB limit.", $names[$i], (int)($maxBytes / 1024)));
         $detectedMime = mime_content_type($tmp);
         if (!in_array($detectedMime, $allowedMime)) fail(400, "File {$names[$i]} must be JPG, PNG, or WebP.");
         $imageFiles[] = ['tmp' => $tmp, 'ext' => pathinfo($names[$i], PATHINFO_EXTENSION)];
     }
 
-    if (count($imageFiles) > 5) fail(400, 'Maximum 5 images per request.');
+    if (count($imageFiles) > $maxImages) fail(400, "Maximum {$maxImages} images per request.");
 }
 
 if (empty($removeIds) && empty($imageFiles) && ($makePrimaryId === null || $makePrimaryId === '')) {
     fail(400, 'Nothing to change: provide images[], removeImageIds or makePrimaryId');
 }
 
-$uploadDir = __DIR__ . '/../../../uploads/products/';
 $savedPaths = [];
 $removedPaths = [];
 
@@ -82,15 +84,19 @@ try {
         $del->execute(array_merge([$productId], $removeIds));
     }
 
-    // ── Insert new image rows ────────────────────────────────────────────────
-    foreach ($imageFiles as $file) {
-        $filename    = uniqid('prod_', true) . '.' . strtolower($file['ext']);
-        $destination = $uploadDir . $filename;
-        if (!move_uploaded_file($file['tmp'], $destination)) {
-            $pdo->rollBack();
-            fail(500, 'Failed to save uploaded image. Check server write permissions.');
+    // ── Insert new image rows (store files first — Vercel Blob or local disk) ─
+    try {
+        foreach ($imageFiles as $file) {
+            $savedPaths[] = imageStorePut($file['tmp'], $file['ext']);
         }
-        $savedPaths[] = 'uploads/products/' . $filename;
+    } catch (RuntimeException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        foreach ($savedPaths as $path) {
+            imageStoreDelete($path);
+        }
+        fail(500, $e->getMessage());
     }
 
     $ins = $pdo->prepare("INSERT INTO product_images (product_id, image_path, is_primary) VALUES (:pid, :path, 0)");
@@ -121,17 +127,16 @@ try {
 
     $pdo->commit();
 
-    // ── Best-effort file cleanup after successful commit ─────────────────────
-    foreach ($removedPaths as $rel) {
-        $full = __DIR__ . '/../../../' . $rel;
-        if (file_exists($full)) @unlink($full);
+    // ── Best-effort storage cleanup after successful commit ───────────────────
+    foreach ($removedPaths as $path) {
+        imageStoreDelete($path);
     }
 
     $list = $pdo->prepare("SELECT id, image_path, is_primary FROM product_images WHERE product_id = ? ORDER BY is_primary DESC, id ASC");
     $list->execute([$productId]);
     $images = array_map(fn($r) => [
         'id'        => (int)$r['id'],
-        'imageUrl'  => 'http://localhost:8000/' . $r['image_path'],
+        'imageUrl'  => resolveImageUrl($r['image_path']),
         'isPrimary' => (bool)$r['is_primary'],
     ], $list->fetchAll(PDO::FETCH_ASSOC));
 
@@ -155,8 +160,7 @@ try {
         $pdo->rollBack();
     }
     foreach ($savedPaths as $path) {
-        $fullPath = __DIR__ . '/../../../' . $path;
-        if (file_exists($fullPath)) unlink($fullPath);
+        imageStoreDelete($path);
     }
     fail(500, 'Failed to update product images', ['details' => $e->getMessage()]);
 }

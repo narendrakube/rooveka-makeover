@@ -1,15 +1,15 @@
 <?php
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit("This script can only be run from the command line.\n");
+}
 /**
  * ROOVEKA DB Migration Script
- * Run once: C:\xampp\php\php.exe php-backend/migrate.php
+ * Run once: C:\xampp\php\php.exe php-backend/scripts/migrate.php
  */
 
-$pdo = new PDO(
-    'mysql:host=localhost;port=3306;dbname=rooveka_db;charset=utf8mb4',
-    'rooveka_admin',
-    'Rooveka@SecurePass123',
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-);
+// Provides $pdo using DB_* credentials from .env (local) or Vercel env vars.
+require_once __DIR__ . '/../config/db.php';
 
 echo "🚀 Running ROOVEKA DB Migration...\n\n";
 

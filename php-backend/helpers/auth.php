@@ -1,6 +1,57 @@
 <?php
 require_once __DIR__ . '/../config/db.php';
 
+// getallheaders() exists under Apache and PHP's built-in server, but not under
+// every SAPI (e.g. some container runtimes). Polyfill it from $_SERVER.
+if (!function_exists('getallheaders')) {
+    function getallheaders(): array {
+        $headers = [];
+        foreach ($_SERVER as $name => $value) {
+            if (strncmp($name, 'HTTP_', 5) === 0) {
+                $key = str_replace(' ', '-', ucwords(strtolower(str_replace('_', ' ', substr($name, 5)))));
+                $headers[$key] = $value;
+            }
+        }
+        return $headers;
+    }
+}
+
+/**
+ * Best-effort client IP: prefer the proxy header set by Vercel/CDN, fall back
+ * to the socket address. REMOTE_ADDR is the edge node behind a proxy.
+ */
+function clientIp(): ?string {
+    $xff = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
+    if ($xff !== '') {
+        $first = trim(explode(',', $xff)[0]);
+        if ($first !== '') {
+            return $first;
+        }
+    }
+    return $_SERVER['HTTP_X_REAL_IP'] ?? ($_SERVER['REMOTE_ADDR'] ?? null);
+}
+
+/**
+ * Resolve a stored image path to a URL.
+ *
+ * - Absolute URLs (Vercel Blob) are returned unchanged.
+ * - Relative paths (legacy `uploads/products/…`) are prefixed with IMAGE_BASE_URL.
+ * - With no base configured we return a same-origin relative URL.
+ */
+function resolveImageUrl(?string $path): string {
+    if ($path === null || $path === '') {
+        return '';
+    }
+    if (preg_match('#^https?://#i', $path)) {
+        return $path;
+    }
+    $base = rtrim(env('IMAGE_BASE_URL', ''), '/');
+    if ($base === '') {
+        return '/' . ltrim($path, '/');
+    }
+    return $base . '/' . ltrim($path, '/');
+}
+
 function generateCode(int $length = 12): string {
     $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     $code = '';
@@ -98,6 +149,6 @@ function logAudit(string $action, string $entityType, ?int $entityId, ?int $user
         $entityId,
         $userId,
         $details ? json_encode($details) : null,
-        $ip ?? ($_SERVER['REMOTE_ADDR'] ?? null)
+        $ip ?? clientIp()
     ]);
 }

@@ -28,7 +28,7 @@ if ($method === 'POST') {
     }
     $requiredQty = (int)$program['required_quantity'];
 
-    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    $ip = clientIp() ?? 'unknown';
     if (!checkRateLimit($user['email'] . ':redeem', 'code_entry', 20, 60)) {
         fail(429, 'Too many redemption attempts. Please try again later.');
     }
